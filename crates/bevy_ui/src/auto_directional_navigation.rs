@@ -19,7 +19,7 @@
 
 use crate::{ComputedNode, ComputedUiTargetCamera, UiGlobalTransform};
 use bevy_camera::visibility::InheritedVisibility;
-use bevy_ecs::{prelude::*, system::SystemParam};
+use bevy_ecs::{entity::hash_set::EntityHashSet, prelude::*, system::SystemParam};
 use bevy_math::{ops, CompassOctant, Vec2};
 
 use bevy_input_focus::{
@@ -27,6 +27,7 @@ use bevy_input_focus::{
         AutoNavigationConfig, DirectionalNavigation, DirectionalNavigationError, FocusableArea,
     },
     navigator::find_best_candidate,
+    tab_navigation::TabGroup,
     FocusCause,
 };
 
@@ -121,6 +122,10 @@ pub struct AutoDirectionalNavigator<'w, 's> {
     pub manual_directional_navigation: DirectionalNavigation<'w>,
     /// Configuration for the automated portion of the navigation algorithm.
     pub config: Res<'w, AutoNavigationConfig>,
+    auto_dicrectional_navigation: Query<'w, 's, &'static AutoDirectionalNavigation>,
+    children: Query<'w, 's, &'static Children>,
+    parent: Query<'w, 's, &'static ChildOf>,
+    tab_group: Query<'w, 's, &'static TabGroup>,
     /// The entities which can possibly be navigated to automatically.
     navigable_entities_query: Query<
         'w,
@@ -202,12 +207,31 @@ impl<'w, 's> AutoDirectionalNavigator<'w, 's> {
     /// Returns a vec of [`FocusableArea`] representing nodes that are eligible to be automatically navigated to.
     /// The camera of any navigable nodes will equal the desired `target_camera`.
     fn get_navigable_nodes(&self, target_camera: Entity) -> Vec<FocusableArea> {
+        let current_focus = self.manual_directional_navigation.focus.0.unwrap();
+        let mut grouped = EntityHashSet::with_capacity(self.auto_dicrectional_navigation.count());
+        for parent in self.parent.iter_ancestors(current_focus) {
+            if let Ok(tab_group) = self.tab_group.get(parent) {
+                if tab_group.modal {
+                    for target in self.children.iter_descendants(parent) {
+                        if self.auto_dicrectional_navigation.contains(target) {
+                            grouped.insert(target);
+                        }
+                    }
+                }
+                break;
+            }
+        }
+
         self.navigable_entities_query
             .iter()
             .filter_map(
                 |(entity, computed_target_camera, computed, transform, inherited_visibility)| {
                     // Skip hidden or zero-size nodes
                     if computed.is_empty() || !inherited_visibility.get() {
+                        return None;
+                    }
+
+                    if !grouped.is_empty() && !grouped.contains(&entity) {
                         return None;
                     }
                     // Accept nodes that have the same target camera as the desired target camera
