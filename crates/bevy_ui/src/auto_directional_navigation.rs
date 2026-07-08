@@ -207,7 +207,8 @@ impl<'w, 's> AutoDirectionalNavigator<'w, 's> {
     /// Returns a vec of [`FocusableArea`] representing nodes that are eligible to be automatically navigated to.
     /// The camera of any navigable nodes will equal the desired `target_camera`.
     fn get_navigable_nodes(&self, target_camera: Entity) -> Vec<FocusableArea> {
-        let current_focus = self.manual_directional_navigation.focus.0.unwrap();
+        // TODO handle unwrap
+        let current_focus = self.manual_directional_navigation.focus.get().unwrap();
         let mut grouped = EntityHashSet::with_capacity(self.auto_dicrectional_navigation.count());
         for parent in self.parent.iter_ancestors(current_focus) {
             if let Ok(tab_group) = self.tab_group.get(parent) {
