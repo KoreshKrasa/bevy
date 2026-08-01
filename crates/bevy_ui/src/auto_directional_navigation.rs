@@ -125,7 +125,7 @@ pub struct AutoDirectionalNavigator<'w, 's> {
     auto_dicrectional_navigation: Query<'w, 's, &'static AutoDirectionalNavigation>,
     children: Query<'w, 's, &'static Children>,
     parent: Query<'w, 's, &'static ChildOf>,
-    tab_group: Query<'w, 's, &'static TabGroup>,
+    tab_group: Query<'w, 's, (Entity, &'static TabGroup)>,
     /// The entities which can possibly be navigated to automatically.
     navigable_entities_query: Query<
         'w,
@@ -209,19 +209,43 @@ impl<'w, 's> AutoDirectionalNavigator<'w, 's> {
     fn get_navigable_nodes(&self, target_camera: Entity) -> Vec<FocusableArea> {
         // TODO handle unwrap
         let current_focus = self.manual_directional_navigation.focus.get().unwrap();
-        let mut grouped = EntityHashSet::with_capacity(self.auto_dicrectional_navigation.count());
-        for parent in self.parent.iter_ancestors(current_focus) {
-            if let Ok(tab_group) = self.tab_group.get(parent) {
-                if tab_group.modal {
-                    for target in self.children.iter_descendants(parent) {
-                        if self.auto_dicrectional_navigation.contains(target) {
-                            grouped.insert(target);
-                        }
+        let mut modal_targets =
+            EntityHashSet::with_capacity(self.auto_dicrectional_navigation.count());
+        let mut modal_siblings =
+            EntityHashSet::with_capacity(self.auto_dicrectional_navigation.count());
+
+        self.tab_group
+            .iter()
+            .filter_map(
+                |(id, tab_group)| {
+                    if tab_group.modal {
+                        Some(id)
+                    } else {
+                        None
                     }
+                },
+            )
+            .for_each(|id| {
+                self.children.iter_descendants(id).for_each(|id| {
+                    if self.auto_dicrectional_navigation.contains(id) {
+                        modal_targets.insert(id);
+                    }
+                })
+            });
+
+        let parent_modal = self.parent.iter_ancestors(current_focus).find(|id| {
+            self.tab_group
+                .get(*id)
+                .is_ok_and(|(_, tab_group)| tab_group.modal)
+        });
+
+        if let Some(modal) = parent_modal {
+            self.children.iter_descendants(modal).for_each(|id| {
+                if self.auto_dicrectional_navigation.contains(id) {
+                    modal_siblings.insert(id);
                 }
-                break;
-            }
-        }
+            });
+        };
 
         self.navigable_entities_query
             .iter()
@@ -232,9 +256,14 @@ impl<'w, 's> AutoDirectionalNavigator<'w, 's> {
                         return None;
                     }
 
-                    if !grouped.is_empty() && !grouped.contains(&entity) {
+                    if !modal_siblings.is_empty() && !modal_siblings.contains(&entity) {
                         return None;
                     }
+
+                    if modal_siblings.is_empty() && modal_targets.contains(&entity) {
+                        return None;
+                    }
+
                     // Accept nodes that have the same target camera as the desired target camera
                     if let Some(tc) = computed_target_camera.get()
                         && tc == target_camera
